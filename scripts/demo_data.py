@@ -128,12 +128,9 @@ def money(value: float) -> str:
 
 
 def months_back(today: dt.date, n: int) -> dt.date:
-    """1st day of the month, n months before the current one."""
-    year, month = today.year, today.month - n
-    while month <= 0:
-        month += 12
-        year -= 1
-    return dt.date(year, month, 1)
+    """1st day of the month, n months before the current one (n may be negative to go forward)."""
+    months = today.year * 12 + (today.month - 1) - n
+    return dt.date(months // 12, months % 12 + 1, 1)
 
 
 def main() -> None:
