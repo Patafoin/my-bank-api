@@ -50,10 +50,9 @@ router = APIRouter(prefix="/transactions", tags=["opérations"])
 transfers = APIRouter(prefix="/transfers", tags=["virements"])
 
 # Textes français ; traduits au moment de lever l'erreur (langue de la requête).
-LOCKED = (
-    "Opération rapprochée : la dé-rapprocher avant de modifier son montant, sa date, son compte "
-    "ou sa ventilation, ou avant de la supprimer"
-)
+# Une opération rapprochée reste modifiable (montant, date, compte, ventilation compris : son solde rapproché
+# suit, tous les soldes étant calculés à la lecture) ; seule sa suppression est refusée.
+LOCKED = "Opération rapprochée : la dé-rapprocher avant de la supprimer"
 PEER_LOCKED = "L'opération jumelle de ce virement est rapprochée : la dé-rapprocher d'abord"
 
 
@@ -113,12 +112,6 @@ def _build_splits(amount: int, lines: list[SplitIn] | None, category_id=None, cl
             tr("La ventilation totalise {total} au lieu du montant de l'opération ({amount})", total=from_cents(total), amount=from_cents(amount))
         )
     return splits
-
-
-def _signature(splits: list[Split]) -> list[int]:
-    """Ce qui affecte un solde : seuls les montants. Rubrique et classe en sont délibérément
-    exclues (décision 026) : les reclasser sur une opération rapprochée ne doit pas la verrouiller."""
-    return [s.amount for s in splits]
 
 
 # --- Lecture -------------------------------------------------------------------------------------
@@ -256,15 +249,6 @@ def update_transaction(tx_id: int, data: TransactionUpdate, session: Session = D
             )
         ]
 
-    affects_balances = (
-        new_account != tx.account_id
-        or new_date != tx.date
-        or new_amount != tx.amount
-        or (new_splits is not None and _signature(new_splits) != _signature(tx.splits))
-    )
-    if tx.state == TxState.RECONCILED and affects_balances:
-        raise conflict(tr(LOCKED))
-
     # Tout l'état final est contrôlé : un changement de compte vers un autre profil (décision 028) est
     # refusé tant que le tiers ou la ventilation restent ceux de l'ancien profil.
     _check_refs(
@@ -282,8 +266,6 @@ def update_transaction(tx_id: int, data: TransactionUpdate, session: Session = D
         if prof.account_profile(session, new_account) != prof.account_profile(session, peer.account_id):
             raise invalid(tr("Les deux comptes d'un virement doivent être du même profil"))
         if new_amount != tx.amount or new_date != tx.date:
-            if peer.state == TxState.RECONCILED:
-                raise conflict(tr(PEER_LOCKED))
             if new_amount != tx.amount:
                 if len(peer.splits) != 1:
                     raise conflict(tr("L'opération jumelle de ce virement est ventilée : la modifier d'abord"))

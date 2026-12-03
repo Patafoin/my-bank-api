@@ -114,14 +114,20 @@ def test_bulk_categorize(client, make):
     ).status_code == 422
 
 
-def test_reconciled_transaction_is_locked(client, make):
+def test_reconciled_transaction_is_editable_but_not_deletable(client, make):
     acc, other = make.account(), make.account("Livret A")
     cat = make.category("C")
     tx = make.tx(acc["id"], "-10", state=2, category_id=cat["id"])
     url = f"{API}/transactions/{tx['id']}"
-    for change in ({"amount": "-11"}, {"date": "2026-01-01"}, {"account_id": other["id"]}):
-        assert client.patch(url, json=change).status_code == 409, change
     assert client.delete(url).status_code == 409
+    # Montant, date, compte : modifiables, l'opération reste rapprochée et le solde rapproché suit.
+    r = client.patch(url, json={"amount": "10"})
+    assert r.status_code == 200 and r.json()["state"] == 2
+    assert balances(client, acc["id"])["reconciled"] == "10.00"
+    assert client.patch(url, json={"date": "2026-01-01"}).status_code == 200
+    assert client.patch(url, json={"account_id": other["id"]}).status_code == 200
+    assert balances(client, other["id"])["reconciled"] == "10.00"
+    assert client.patch(url, json={"account_id": acc["id"], "amount": "-10"}).status_code == 200
     # Rubrique, classe et tiers n'affectent aucun solde : modifiables même rapprochée (décision 026).
     cls = client.post(f"{API}/classes", json={"name": "K"}).json()
     other_cat = make.category("C2")
@@ -215,10 +221,12 @@ class TestTransfers:
         peer = client.get(f"{API}/transactions/{t['destination']['id']}").json()
         assert (peer["amount"], peer["date"], peer["splits"][0]["amount"]) == ("250.00", "2026-10-02", "250.00")
 
-    def test_reconciled_peer_blocks_change(self, client, setup):
+    def test_reconciled_peer_follows_change_but_blocks_delete(self, client, setup):
         _, _, t = setup
         client.patch(f"{API}/transactions/{t['destination']['id']}/state", json={"state": 2})
-        assert client.patch(f"{API}/transactions/{t['source']['id']}", json={"amount": "-1"}).status_code == 409
+        assert client.patch(f"{API}/transactions/{t['source']['id']}", json={"amount": "-1"}).status_code == 200
+        peer = client.get(f"{API}/transactions/{t['destination']['id']}").json()
+        assert (peer["amount"], peer["state"]) == ("1.00", 2)
         assert client.delete(f"{API}/transactions/{t['source']['id']}").status_code == 409
 
     def test_same_account_refused(self, client, setup):
