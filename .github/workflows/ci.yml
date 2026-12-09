@@ -3,6 +3,9 @@ name: CI
 on:
   push:
   pull_request:
+  schedule:
+    # Weekly, to catch an upstream dependency breaking the API.
+    - cron: "0 4 * * 1"
 
 jobs:
   tests:
