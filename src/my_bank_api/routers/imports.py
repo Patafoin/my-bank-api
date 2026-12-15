@@ -112,7 +112,9 @@ def _match_days(session: Session, data: BankImportIn) -> int:
     summary="Aperçu de l'import d'un relevé (CSV, OFX, CAMT.053, MT940, QIF) : rien n'est enregistré",
     description="Chaque ligne est classée : `duplicate` (déjà importée dans ce compte), `match` (même montant qu'une "
     "opération saisie à la main à ± `match_days` jours : elle sera complétée et pointée) ou `new` (avec un tiers et une "
-    "rubrique proposés d'après les libellés de banque déjà importés et les tiers existants).",
+    "rubrique proposés d'après les libellés de banque déjà importés et les tiers existants). `unmatched` liste, dans "
+    "l'autre sens, les opérations du compte sur la période du relevé qu'aucune ligne ne reconnaît (piste d'un écart "
+    "de solde quand tout le relevé est déjà dans le compte).",
 )
 def bank_preview(data: BankImportIn, session: Session = Depends(get_session)) -> dict:
     account = _account(session, data.account_id)
@@ -121,7 +123,7 @@ def bank_preview(data: BankImportIn, session: Session = Depends(get_session)) ->
     except bank_import.CsvMappingError as err:
         # Colonnes à choisir : réponse normale, sans lignes, avec les colonnes lues et l'erreur à afficher.
         return {
-            "format": "csv", "account_id": account.id, "error": str(err), "csv": err.csv, "items": [], "warnings": [],
+            "format": "csv", "account_id": account.id, "error": str(err), "csv": err.csv, "items": [], "warnings": [], "unmatched": [],
             "counts": {"total": 0, "new": 0, "match": 0, "duplicate": 0, "probable": 0}, "match_days": _match_days(session, data),
         }
     return bank_import.preview(session, account, st, _match_days(session, data))

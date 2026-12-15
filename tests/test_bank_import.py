@@ -210,6 +210,14 @@ def test_camt053_rejects_entities():
         read_statement(evil.encode())
 
 
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_camt053_rejects_entities_in_utf16(encoding):
+    # UTF-16 (avec BOM, lu par ElementTree) : la DTD n'apparaît pas dans le texte décodé, le parseur la voit.
+    evil = '\ufeff<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE x [<!ENTITY a "aaaa">]><Document><BkToCstmrStmt/></Document>'
+    with pytest.raises(ImportFileError, match="DTD"):
+        read_statement(evil.encode(encoding), fmt="camt053")
+
+
 MT940 = """{1:F01BANKNL2AXXXX0000000000}{2:I940BANKNL2AXXXXN}{4:
 :20:STARTUMS
 :25:NL00BANK0123456789
@@ -281,6 +289,27 @@ def test_preview_classifies_new_match_and_duplicate(client, make):
     r = client.patch(f"{API}/import/settings", json={"match_days": 3})
     assert r.json() == {"match_days": 3}
     assert preview(client, account["id"], STATEMENT)["items"][2]["status"] == "new"
+
+
+def test_preview_lists_account_transactions_missing_from_the_statement(client, make):
+    """Le sens inverse : tout le relevé est dans le compte, mais le compte a des opérations que la banque n'a pas."""
+    account = make.account()
+    manual = make.tx(account["id"], "-80.00", date="2026-12-03", label="Électricité")  # reconnue
+    twin = make.tx(account["id"], "-80.00", date="2026-12-03", label="Électricité (doublon)")  # doublon saisi à la main
+    early = make.tx(account["id"], "-12.00", date="2026-12-02", label="Pointée trop tôt", state=1)
+    make.tx(account["id"], "-30.00", date="2026-11-30")  # avant la 1re ligne du relevé : hors période
+    make.tx(account["id"], "-30.00", date="2026-12-04")  # après la dernière : hors période
+    p = preview(client, account["id"], STATEMENT)
+    assert p["items"][2]["match"]["transaction_id"] == manual["id"]
+    unmatched = p["unmatched"]
+    assert [u["transaction_id"] for u in unmatched] == [early["id"], twin["id"]]
+    assert unmatched[0] == {
+        "transaction_id": early["id"], "date": "2026-12-02", "amount": "-12.00", "label": "Pointée trop tôt",
+        "payee_name": None, "state": 1, "imported": False,
+    }
+    # après l'import, les opérations créées depuis le relevé sont reconnues : il ne reste que les deux mêmes
+    apply(client, account["id"], STATEMENT)
+    assert [u["transaction_id"] for u in preview(client, account["id"], STATEMENT)["unmatched"]] == [early["id"], twin["id"]]
 
 
 def test_apply_then_reimport_creates_nothing(client, make):

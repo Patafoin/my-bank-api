@@ -95,6 +95,7 @@ Dans un compte **existant**, autant de fois qu'on veut (contrairement à l'impor
 - **`GET /import/batches`**, **`DELETE /import/batches/{id}`** : liste et annulation des imports (opérations créées supprimées, opérations complétées remises dans leur état d'avant ; refusée dès que l'une d'elles a été rapprochée).
 - **`GET`/`PATCH /import/settings`** : `match_days` (7 par défaut, de 0 à 60).
 - Si le fichier donne un solde de fin (OFX, CAMT.053, MT940), l'aperçu le compare au solde pointé qu'aura le compte après l'import.
+- L'aperçu liste aussi, dans `unmatched`, les opérations du compte entre la première et la dernière date du relevé qu'aucune ligne du fichier ne reconnaît (un doublon saisi à la main, une opération pointée avant que la banque ne la passe, un montant mal saisi) : quand tout le relevé est déjà dans le compte mais que le solde ne correspond pas, l'écart est là.
 
 ## Ajustement de solde
 

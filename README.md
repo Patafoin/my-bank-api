@@ -95,6 +95,7 @@ Into an **existing** account, as often as you like (unlike the MS Comptes Bancai
 - **`GET /import/batches`**, **`DELETE /import/batches/{id}`**: list and undo imports (created transactions deleted, completed ones put back as they were; refused once one of them has been reconciled).
 - **`GET`/`PATCH /import/settings`**: `match_days` (7 by default, 0 to 60).
 - If the file gives a closing balance (OFX, CAMT.053, MT940), the preview compares it with the cleared balance the account will have after the import.
+- The preview also lists, in `unmatched`, the account's transactions between the first and the last date of the statement that no line of the file matches (a duplicate entered by hand, a transaction cleared before the bank posted it, a mistyped amount): when the whole statement is already in the account but the balance does not match, the difference is there.
 
 ## Balance adjustment
 

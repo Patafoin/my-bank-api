@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from xml.parsers import expat
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -233,6 +234,31 @@ def _reject_dtd(text: str) -> None:
         raise ImportFileError(tr("fichier XML refusé : DTD ou entités non autorisées"))
 
 
+class _DtdFound(Exception):
+    pass
+
+
+def _reject_xml_dtd(raw: bytes) -> None:
+    """Même refus, vu par le parseur XML lui-même avant ElementTree.
+
+    La recherche dans le texte décodé (UTF-8 ou Windows-1252) ne voit pas une DTD écrite dans un autre encodage
+    (UTF-16…), qu'ElementTree lirait pourtant : c'est expat, qui détecte l'encodage comme ElementTree, qui juge.
+    """
+
+    def refuse(*_args) -> None:
+        raise _DtdFound
+
+    parser = expat.ParserCreate()
+    parser.StartDoctypeDeclHandler = refuse
+    parser.EntityDeclHandler = refuse
+    try:
+        parser.Parse(raw, True)
+    except _DtdFound:
+        raise ImportFileError(tr("fichier XML refusé : DTD ou entités non autorisées")) from None
+    except (expat.ExpatError, ValueError):
+        return  # XML mal formé ou encodage non pris en charge : signalé ensuite par ElementTree, avec son message
+
+
 # --- OFX -----------------------------------------------------------------------------------------
 
 
@@ -358,6 +384,7 @@ def _ref(value: str | None) -> str | None:
 def parse_camt053(raw: bytes) -> Statement:
     text = decode(raw)
     _reject_dtd(text)
+    _reject_xml_dtd(raw)
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as err:
@@ -990,9 +1017,44 @@ def preview(session: Session, account: Account, st: Statement, match_days: int) 
         },
         "statement_balance": _balance_check(session, account, st, items),
         "items": items,
+        "unmatched": _unmatched(session, account, st, [*already.values(), *likely.values(), *matches.values()]),
         "warnings": warnings,
         "csv": st.csv,
     }
+
+
+def _unmatched(session: Session, account: Account, st: Statement, linked: list[Transaction]) -> list[dict]:
+    """Opérations du compte sur la période du relevé (première à dernière date) qu'aucune ligne ne reconnaît.
+
+    Le sens inverse de l'aperçu : quand toutes les lignes du fichier sont dans le compte mais que le solde ne colle
+    pas, l'écart est ici (doublon saisi à la main, opération pointée trop tôt, montant mal saisi). Calculé d'après la
+    proposition par défaut ; choisir une autre opération pour une ligne déplace l'écart, la carte en tient compte.
+    """
+    ids = {tx.id for tx in linked}
+    start = min(r.date for r in st.records)
+    end = max(r.date for r in st.records)
+    rows = session.scalars(
+        select(Transaction)
+        .where(Transaction.account_id == account.id, Transaction.date >= start, Transaction.date <= end)
+        .order_by(Transaction.date, Transaction.id)
+    )
+    out = []
+    for tx in rows:
+        if tx.id in ids:
+            continue
+        payee = session.get(Payee, tx.payee_id) if tx.payee_id else None
+        out.append(
+            {
+                "transaction_id": tx.id,
+                "date": tx.date,
+                "amount": from_cents(tx.amount),
+                "label": tx.label,
+                "payee_name": payee.name if payee else None,
+                "state": tx.state,
+                "imported": tx.import_id is not None,  # venue d'un autre relevé (sinon : saisie à la main)
+            }
+        )
+    return out
 
 
 def _balance_check(session: Session, account: Account, st: Statement, items: list[dict]) -> dict | None:
