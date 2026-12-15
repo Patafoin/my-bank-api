@@ -124,6 +124,8 @@ class Account(Timestamps, Base):
     position: Mapped[int] = mapped_column(default=0)
     notes: Mapped[str | None] = mapped_column(Text)
     is_default: Mapped[bool] = mapped_column(default=False)
+    # Import de relevé CSV : dernières correspondances de colonnes utilisées pour ce compte (JSON), reprises au suivant.
+    import_settings: Mapped[str | None] = mapped_column(Text)
 
 
 class Category(Timestamps, Base):
@@ -204,6 +206,7 @@ class Transaction(Timestamps, Base):
         CheckConstraint("state IN (0, 1, 2)", name="state"),
         # Index couvrant : les trois soldes et le solde cumulé se calculent sans lire la table (décision 013).
         Index("ix_transactions_balance", "account_id", "date", "id", "state", "amount"),
+        Index("ix_transactions_import", "account_id", "import_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -218,6 +221,13 @@ class Transaction(Timestamps, Base):
     state: Mapped[int] = mapped_column(Integer, default=TxState.NONE)
     # Date limite de paiement (décision 027) ; None = pas de date limite, l'opération n'est jamais signalée.
     due_date: Mapped[dt.date | None] = mapped_column(Date)
+    # Import de relevé bancaire (décision 030) : libellé tel que fourni par la banque, sa clé de comparaison
+    # (sans chiffres ni mots techniques, voir bank_import.label_key), identifiant de l'opération dans le relevé
+    # (anti-doublon) et lot d'import (annulation). Tous None pour une opération saisie à la main.
+    bank_label: Mapped[str | None] = mapped_column(String(500))
+    bank_key: Mapped[str | None] = mapped_column(String(200), index=True)
+    import_id: Mapped[str | None] = mapped_column(String(100))
+    import_batch_id: Mapped[int | None] = mapped_column(ForeignKey("import_batches.id", ondelete="SET NULL"), index=True)
     transfer_peer_id: Mapped[int | None] = mapped_column(
         ForeignKey("transactions.id", ondelete="SET NULL"), unique=True
     )
@@ -345,6 +355,28 @@ class ScheduleOccurrence(Base):
     schedule: Mapped[Schedule] = relationship(back_populates="occurrences")
 
 
+class ImportBatch(Base):
+    """Lot d'import d'un relevé bancaire (décision 030), pour l'historique et l'annulation.
+
+    `undo` (JSON) : opérations existantes rapprochées d'une ligne du relevé, avec leur état d'avant
+    (`[{"id": 12, "state": 0}, ...]`), remises en l'état si le lot est annulé.
+    """
+
+    __tablename__ = "import_batches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+    format: Mapped[str] = mapped_column(String(20))
+    filename: Mapped[str | None] = mapped_column(String(255))
+    first_date: Mapped[dt.date | None] = mapped_column(Date)
+    last_date: Mapped[dt.date | None] = mapped_column(Date)
+    created_count: Mapped[int] = mapped_column(default=0)
+    matched_count: Mapped[int] = mapped_column(default=0)
+    skipped_count: Mapped[int] = mapped_column(default=0)
+    undo: Mapped[str | None] = mapped_column(Text)
+
+
 class AppSettings(Base):
     """Réglages globaux de l'application : une seule ligne (id = 1), créée par la migration 0007.
 
@@ -358,6 +390,9 @@ class AppSettings(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     auto_entry_enabled: Mapped[bool] = mapped_column(default=False)
     auto_entry_days_before_month_start: Mapped[int] = mapped_column(default=0)
+    # Import de relevé : écart maximal, en jours (avant comme après), entre une ligne du relevé et une
+    # opération saisie à la main de même montant pour les considérer comme la même opération.
+    import_match_days: Mapped[int] = mapped_column(default=7)
 
 
 class Budget(Timestamps, Base):

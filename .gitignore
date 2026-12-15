@@ -6,3 +6,6 @@ __pycache__/
 build/
 *.sqlite
 *.sqlite-*
+
+# Sauvegardes locales avant modification (cp fichier fichier.bak-AAAAMMJJ)
+*.bak-*

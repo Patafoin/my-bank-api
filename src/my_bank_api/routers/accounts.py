@@ -10,7 +10,7 @@ from ..balances import account_balances, balances_by_account
 from ..db import get_session
 from ..errors import conflict, invalid, not_found
 from ..i18n import tr
-from ..models import Account, Budget, Schedule, Transaction
+from ..models import Account, Budget, Category, Payee, Schedule, Split, Transaction
 from ..money import from_cents, to_cents
 from ..schemas import (
     AccountBalancesOut,
@@ -18,6 +18,8 @@ from ..schemas import (
     AccountOut,
     AccountTransactions,
     AccountUpdate,
+    BalanceAdjust,
+    BalanceAdjustOut,
 )
 from ..serialize import account_out, commit_or_conflict, transaction_counts, tx_out
 
@@ -118,6 +120,46 @@ def delete_account(account_id: int, session: Session = Depends(get_session)):
 def get_balances(account_id: int, date: dt.date | None = None, session: Session = Depends(get_session)):
     account = _get(session, account_id)
     return {"account_id": account_id, "date": date, **account_balances(session, account, date)}
+
+
+@router.post(
+    "/{account_id}/adjust-balance",
+    response_model=BalanceAdjustOut,
+    summary="Ajuste le solde à une date : crée une opération de l'écart avec le solde constaté",
+    description="Pour un compte dont on connaît le solde sans pouvoir en importer les opérations (carte prépayée, "
+    "porte-monnaie…). Le solde comparé est `total` (toutes les opérations jusqu'à `date` incluse) ou `pointed`. "
+    "Aucune opération si l'écart est nul.",
+)
+def adjust_balance(account_id: int, data: BalanceAdjust, session: Session = Depends(get_session)):
+    account = _get(session, account_id)
+    prof.check_refs(session, account.profile_id, [(Category, data.category_id)])
+    before = account_balances(session, account, data.date)[data.basis]
+    difference = to_cents(data.balance) - to_cents(before)
+    tx = None
+    if difference:
+        payee_id = None
+        if data.payee_name:
+            payee = session.scalar(select(Payee).where(Payee.profile_id == account.profile_id, func.lower(Payee.name) == data.payee_name.lower()))
+            if payee is None:
+                payee = Payee(profile_id=account.profile_id, name=data.payee_name)
+                session.add(payee)
+                session.flush()
+            payee_id = payee.id
+        # Un ajustement sur le solde pointé doit compter dans le solde pointé : jamais « non pointée » dans ce cas.
+        state = max(int(data.state), 1) if data.basis == "pointed" else int(data.state)
+        tx = Transaction(
+            account_id=account.id,
+            date=data.date,
+            amount=difference,
+            payee_id=payee_id,
+            label=data.label or tr("Ajustement de solde"),
+            state=state,
+            splits=[Split(amount=difference, category_id=data.category_id, position=0)],
+        )
+        session.add(tx)
+        session.commit()
+    after = account_balances(session, account, data.date)[data.basis]
+    return {"difference": from_cents(difference), "transaction": tx_out(tx) if tx else None, "before": before, "after": after}
 
 
 @router.get(

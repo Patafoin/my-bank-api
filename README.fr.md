@@ -84,6 +84,22 @@ docker exec my-bank-api my-bank import-ms --payees /tmp/tiers.csv "Courant=/tmp/
 docker exec my-bank-api my-bank import-ms --apply --payees /tmp/tiers.csv "Courant=/tmp/courant.qif"    # pour de vrai
 ```
 
+## Import de relevés bancaires
+
+Dans un compte **existant**, autant de fois qu'on veut (contrairement à l'import MS Comptes Bancaires ci-dessus, une migration dans des comptes vides).
+
+- **Formats** : CSV (séparateur, en-tête, format de date, séparateur décimal et colonnes devinés — date, montant signé ou colonnes débit/crédit ou colonne de sens comme `D`/`C` ou `Af`/`Bij`, libellé, tiers, référence de la banque — ou donnés dans `csv` ; la correspondance utilisée est retenue pour le compte), OFX/QFX, CAMT.053 (ISO 20022, écritures comptabilisées seulement), MT940 (détails `/NAME/…/REMI/…` et `?20…?32` reconnus) et QIF. Le format est reconnu d'après le contenu et le nom du fichier. Un XML avec DTD ou entités est refusé.
+- **`POST /import/bank/preview`** (`account_id`, `content_base64`, et au besoin `filename`, `format`, `csv`, `match_days`) : rien n'est enregistré. Chaque ligne reçoit un statut : `duplicate` (déjà importée dans ce compte : reconnue par la référence de la banque, sinon par une empreinte date, montant et libellé, les lignes identiques d'un même fichier étant numérotées), `match` (une opération saisie à la main — jamais importée — de même montant, datée au plus `match_days` jours avant ou après : elle sera complétée et pointée au lieu d'être dupliquée ; les autres candidates sont listées) ou `new`, avec un tiers et une rubrique proposés. Une ligne de même montant qu'une opération déjà importée depuis **un autre fichier** (par exemple l'OFX puis le CSV d'un même relevé, dont les identifiants diffèrent), datée au plus `match_days` jours avant ou après, est un doublon probable : `duplicate` avec `probable: true`, ignorée par défaut mais créable quand même. Pour toute ligne qui correspond à une opération existante, `match` la donne (libellé, tiers, rubrique). Quand les colonnes d'un CSV ne se devinent pas, l'aperçu répond avec `error` et les colonnes lues, pour les choisir.
+- **Propositions** : le libellé de la banque est gardé sur chaque opération importée (`bank_label`), avec une clé qui retire les mots contenant un chiffre (dates, numéros de facture ou de carte) et les mots ajoutés par les banques (`CB`, `PRLV`, `SEPA`, `VIR`, `PAYPAL`…) : `PRLV SEPA ACME ENERGIE FAC 12345` et `… FAC 98765` ont la même clé, `ACME ENERGIE`. Une nouvelle ligne reprend le tiers et la rubrique de la dernière opération de même clé, sinon d'une clé proche (même premier mot, ou la plupart des mots en commun), sinon d'un tiers existant dont le nom figure dans le libellé ; à défaut, le nom de la contrepartie donné par la banque devient un nouveau tiers. Une opération importée corrigée sert donc au prochain import.
+- **`POST /import/bank`** : mêmes champs, plus `decisions` (par ligne : `create` avec `payee_id`/`payee_name`, `category_id`, `label` ; `match` avec `transaction_id` ; `skip`) et `state` (des opérations créées, pointées par défaut). Les lignes non citées suivent l'aperçu. Renvoie le lot d'import.
+- **`GET /import/batches`**, **`DELETE /import/batches/{id}`** : liste et annulation des imports (opérations créées supprimées, opérations complétées remises dans leur état d'avant ; refusée dès que l'une d'elles a été rapprochée).
+- **`GET`/`PATCH /import/settings`** : `match_days` (7 par défaut, de 0 à 60).
+- Si le fichier donne un solde de fin (OFX, CAMT.053, MT940), l'aperçu le compare au solde pointé qu'aura le compte après l'import.
+
+## Ajustement de solde
+
+`POST /api/v1/accounts/{id}/adjust-balance` (`balance`, et au besoin `date` — aujourd'hui par défaut —, `basis` `total` ou `pointed`, `label`, `state`, `category_id`, `payee_name`) : enregistre une opération de l'écart entre le solde constaté (relevé, appli de la banque) et le solde calculé à cette date. Rien n'est créé s'ils sont déjà égaux. Pour un compte dont on ne peut pas importer les opérations (carte prépayée, espèces), ou un dernier écart que rien n'explique.
+
 ## Données de démonstration
 
 `scripts/demo_data.py` remplit une instance **vide** avec des données fictives (comptes, quatre mois d'opérations, planifications, un budget, des dépenses partagées), en anglais, français ou allemand. Bibliothèque standard uniquement :

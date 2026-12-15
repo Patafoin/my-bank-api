@@ -14,6 +14,7 @@ from ..models import (
     Budget,
     BudgetLine,
     Category,
+    ImportBatch,
     Payee,
     Profile,
     Schedule,
@@ -134,6 +135,7 @@ def _delete_content(session: Session, profile_id: int) -> None:
     run(delete(Attachment).where(Attachment.transaction_id.in_(txs)))
     run(delete(Split).where(Split.transaction_id.in_(txs)))
     run(delete(Transaction).where(Transaction.id.in_(txs)))
+    run(delete(ImportBatch).where(ImportBatch.account_id.in_(accounts)))
     run(update(Payee).where(Payee.profile_id == profile_id).values(default_category_id=None))
     run(delete(Payee).where(Payee.profile_id == profile_id))
     for model in (Category, AnalysisClass):

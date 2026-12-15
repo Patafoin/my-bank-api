@@ -84,6 +84,22 @@ docker exec my-bank-api my-bank import-ms --payees /tmp/payees.csv "Checking=/tm
 docker exec my-bank-api my-bank import-ms --apply --payees /tmp/payees.csv "Checking=/tmp/checking.qif"    # for real
 ```
 
+## Bank statement import
+
+Into an **existing** account, as often as you like (unlike the MS Comptes Bancaires import above, a migration into empty accounts).
+
+- **Formats**: CSV (delimiter, header, date format, decimal separator and columns guessed — date, signed amount or debit/credit columns or a direction column such as `D`/`C` or `Af`/`Bij`, description, payee, bank reference — or given in `csv`; the mapping used is remembered for the account), OFX/QFX, CAMT.053 (ISO 20022, booked entries only), MT940 (`/NAME/…/REMI/…` and `?20…?32` details recognised) and QIF. The format is detected from the content and the file name. XML with a DTD or entities is refused.
+- **`POST /import/bank/preview`** (`account_id`, `content_base64`, optional `filename`, `format`, `csv`, `match_days`): nothing is saved. Each line gets a status: `duplicate` (already imported into this account: identified by the bank's reference, otherwise by a fingerprint of date, amount and description, identical lines of one file being ranked), `match` (a transaction entered by hand — never imported — with the same amount and a date at most `match_days` days before or after: it will be completed and cleared instead of duplicated; other candidates are listed) or `new`, with a suggested payee and category. A line with the same amount as a transaction already imported from **another file** (for instance the OFX then the CSV of the same statement, whose identifiers differ), dated at most `match_days` days apart, is a likely duplicate: `duplicate` with `probable: true`, skipped by default but it can still be created. For every line that matches an existing transaction, `match` gives it (description, payee, category). When the CSV columns can't be guessed, the preview answers with `error` and the columns read, to choose them.
+- **Suggestions**: the bank's description is kept on every imported transaction (`bank_label`), with a key that drops words containing digits (dates, invoice and card numbers) and words added by banks (`CB`, `PRLV`, `SEPA`, `VIR`, `PAYPAL`…): `PRLV SEPA ACME ENERGY INV 12345` and `… INV 98765` share the key `ACME ENERGY`. A new line takes the payee and category of the latest transaction with the same key, otherwise of a close key (same first word, or most words in common), otherwise of an existing payee whose name appears in the description; failing that, the counterparty name given by the bank becomes a new payee. Correcting an imported transaction is therefore remembered for the next import.
+- **`POST /import/bank`**: same fields plus `decisions` (per line: `create` with `payee_id`/`payee_name`, `category_id`, `label`; `match` with `transaction_id`; `skip`) and `state` (of the created transactions, cleared by default). Lines not listed follow the preview. Returns the import batch.
+- **`GET /import/batches`**, **`DELETE /import/batches/{id}`**: list and undo imports (created transactions deleted, completed ones put back as they were; refused once one of them has been reconciled).
+- **`GET`/`PATCH /import/settings`**: `match_days` (7 by default, 0 to 60).
+- If the file gives a closing balance (OFX, CAMT.053, MT940), the preview compares it with the cleared balance the account will have after the import.
+
+## Balance adjustment
+
+`POST /api/v1/accounts/{id}/adjust-balance` (`balance`, optional `date` — today by default —, `basis` `total` or `pointed`, `label`, `state`, `category_id`, `payee_name`): records a transaction for the difference between the balance you see (statement, banking app) and the balance computed at that date. Nothing is created when they already match. For an account whose transactions can't be imported (prepaid card, cash), or a last difference that nothing explains.
+
 ## Demo data
 
 `scripts/demo_data.py` fills an **empty** instance with fictitious data (accounts, four months of transactions, schedules, a budget, shared expenses), in English, French or German. Standard library only:

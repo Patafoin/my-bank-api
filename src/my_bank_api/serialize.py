@@ -63,6 +63,8 @@ def tx_out(tx: Transaction) -> dict:
         "transfer_peer_id": tx.transfer_peer_id,
         "transfer_account_id": tx.transfer_peer.account_id if tx.transfer_peer else None,
         "attachment": attachment_out(tx.attachment),
+        "bank_label": tx.bank_label,
+        "import_batch_id": tx.import_batch_id,
         "splits": [
             {
                 "id": s.id,

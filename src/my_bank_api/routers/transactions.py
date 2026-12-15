@@ -127,7 +127,7 @@ def list_transactions(
     category_id: int | None = None,
     include_subcategories: bool = True,
     class_id: int | None = None,
-    q: str | None = Query(None, description="Texte cherché dans le libellé, les notes, le numéro et le tiers"),
+    q: str | None = Query(None, description="Texte cherché dans le libellé (le nôtre et celui de la banque), les notes, le numéro et le tiers"),
     due_before: dt.date | None = Query(
         None, description="Seulement les opérations ayant une date limite de paiement, au plus tard ce jour-là"
     ),
@@ -163,6 +163,7 @@ def list_transactions(
         filters.append(
             or_(
                 tx.label.ilike(pattern),
+                tx.bank_label.ilike(pattern),
                 tx.notes.ilike(pattern),
                 tx.number.ilike(pattern),
                 tx.payee_id.in_(select(Payee.id).where(Payee.name.ilike(pattern))),

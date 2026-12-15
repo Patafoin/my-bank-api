@@ -15,7 +15,7 @@ from .. import profiles as prof
 from ..db import get_session
 from ..errors import conflict, invalid, not_found
 from ..i18n import tr
-from ..models import Account, AnalysisClass, Category, Payee, Schedule, Split, Transaction, TxState
+from ..models import Account, AnalysisClass, Category, ImportBatch, Payee, Schedule, Split, Transaction, TxState
 from ..schemas import MoveIn, MoveOut
 
 router = APIRouter(tags=["déplacements"])
@@ -112,6 +112,8 @@ def move_account(account_id: int, data: MoveIn, session: Session = Depends(get_s
             )
         )
     moved = session.execute(update(Transaction).where(Transaction.account_id == account_id).values(account_id=data.target_id)).rowcount
+    # Les lots d'import suivent leurs opérations (annuler un lot agit alors sur le compte cible).
+    session.execute(update(ImportBatch).where(ImportBatch.account_id == account_id).values(account_id=data.target_id))
     schedules = session.execute(update(Schedule).where(Schedule.account_id == account_id).values(account_id=data.target_id)).rowcount
     schedules += session.execute(
         update(Schedule).where(Schedule.transfer_account_id == account_id).values(transfer_account_id=data.target_id)

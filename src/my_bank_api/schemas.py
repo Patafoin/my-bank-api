@@ -385,6 +385,8 @@ class TransactionOut(Out):
     transfer_account_id: int | None = Field(description="Compte de l'autre opération d'un virement")
     splits: list[SplitOut]
     attachment: AttachmentOut | None = Field(description="Justificatif (lien ou fichier) ; null si aucun")
+    bank_label: str | None = Field(default=None, description="Libellé fourni par la banque (import de relevé) ; null pour une saisie manuelle")
+    import_batch_id: int | None = Field(default=None, description="Lot d'import de relevé qui a créé ou complété l'opération")
 
 
 class TransactionWithBalance(TransactionOut):
@@ -433,6 +435,27 @@ class BulkCategorize(Strict):
 class BulkCategorizeResult(BaseModel):
     updated: list[TransactionOut]
     skipped_split_ids: list[int] = Field(default_factory=list, description="Opérations ventilées où la rubrique/classe n'a pas été appliquée")
+
+
+class BalanceAdjust(Strict):
+    """Ajustement de solde : une opération de l'écart entre le solde voulu et celui calculé à cette date."""
+
+    date: dt.date = Field(default_factory=dt.date.today, description="Date du solde constaté (par défaut aujourd'hui)")
+    balance: Money = Field(description="Solde constaté (relevé, appli de la banque…)")
+    basis: Literal["total", "pointed"] = Field(
+        "total", description="Solde comparé : toutes les opérations (`total`) ou seulement les pointées (`pointed`)"
+    )
+    label: str | None = Field(default=None, max_length=500, description="Libellé ; « Ajustement de solde » par défaut")
+    state: TxState = Field(TxState.POINTED, description="État de l'opération d'ajustement")
+    category_id: int | None = None
+    payee_name: Name | None = None
+
+
+class BalanceAdjustOut(BaseModel):
+    difference: Money = Field(description="Montant de l'opération créée (0 : rien à ajuster, aucune opération)")
+    transaction: TransactionOut | None
+    before: Money = Field(description="Solde calculé à la date, avant ajustement")
+    after: Money
 
 
 class TransferCreate(Strict):
@@ -603,6 +626,77 @@ class AppSettingsOut(Out):
 class AppSettingsUpdate(Strict):
     auto_entry_enabled: bool | None = None
     auto_entry_days_before_month_start: int | None = Field(default=None, ge=0, le=90)
+
+
+# --- Import de relevés bancaires (décision 030) ----------------------------------------------------
+
+ColumnIndex = Annotated[int, Field(ge=0, le=200)]
+
+
+class CsvMapping(Strict):
+    """Correspondance des colonnes d'un CSV (numéros à partir de 0). Champ absent ou null : deviné."""
+
+    delimiter: Literal[";", ",", "\t", "|"] | None = None
+    skip_lines: int | None = Field(default=None, ge=0, le=100, description="Lignes à sauter avant le tableau")
+    header: bool | None = Field(default=None, description="Première ligne du tableau = noms des colonnes")
+    date_column: ColumnIndex | None = None
+    date_format: str | None = Field(default=None, max_length=20, pattern=r"^[%A-Za-z ./\-]+$", description="Format strptime, ex. %d/%m/%Y")
+    amount_column: ColumnIndex | None = Field(default=None, description="Montant signé (ou positif avec `sign_column`)")
+    debit_column: ColumnIndex | None = None
+    credit_column: ColumnIndex | None = None
+    sign_column: ColumnIndex | None = Field(default=None, description="Colonne du sens (D/C, Af/Bij…) pour un montant toujours positif")
+    debit_values: list[Annotated[str, StringConstraints(max_length=20)]] | None = Field(
+        default=None, max_length=20, description="Valeurs de `sign_column` qui signifient un débit"
+    )
+    label_columns: list[ColumnIndex] | None = Field(default=None, max_length=10, description="Colonnes réunies dans le libellé")
+    payee_column: ColumnIndex | None = None
+    reference_column: ColumnIndex | None = Field(default=None, description="Identifiant unique de l'opération donné par la banque")
+    decimal: Literal[",", "."] | None = None
+
+
+ImportFormat = Literal["auto", "csv", "ofx", "camt053", "mt940", "qif"]
+
+
+class BankImportIn(Strict):
+    account_id: int
+    content_base64: str = Field(description="Fichier du relevé encodé en base64")
+    filename: str | None = Field(default=None, max_length=255)
+    format: ImportFormat = Field("auto", description="Format ; deviné d'après le contenu et le nom par défaut")
+    csv: CsvMapping | None = Field(default=None, description="CSV : correspondance des colonnes ; celle du dernier import du compte, sinon devinée")
+    match_days: int | None = Field(
+        default=None, ge=0, le=60, description="Écart de dates toléré pour reconnaître une opération saisie à la main ; réglage global par défaut"
+    )
+
+
+class ImportDecision(Strict):
+    index: int = Field(ge=0, description="Ligne de l'aperçu (`items[].index`)")
+    action: Literal["create", "match", "skip"]
+    transaction_id: int | None = Field(default=None, description="`match` : opération à compléter (celle proposée par défaut)")
+    payee_id: int | None = None
+    payee_name: Name | None = Field(default=None, description="Tiers par son nom, créé s'il n'existe pas")
+    category_id: int | None = None
+    label: str | None = Field(default=None, max_length=500, description="Libellé de l'opération créée ; celui de la banque par défaut")
+
+    @model_validator(mode="after")
+    def _payee_exclusive(self):
+        if self.payee_id is not None and self.payee_name is not None:
+            raise ValueError(tr("`payee_id` et `payee_name` sont exclusifs"))
+        return self
+
+
+class BankImportApply(BankImportIn):
+    decisions: list[ImportDecision] = Field(
+        default_factory=list, max_length=20000, description="Choix par ligne ; les lignes absentes suivent la proposition de l'aperçu"
+    )
+    state: TxState = Field(TxState.POINTED, description="État des opérations créées (elles viennent de la banque : pointées)")
+
+
+class ImportSettings(BaseModel):
+    match_days: int = Field(description="Écart de dates (jours, avant comme après) pour reconnaître une opération saisie à la main")
+
+
+class ImportSettingsUpdate(Strict):
+    match_days: int = Field(ge=0, le=60)
 
 
 # --- Budgets -------------------------------------------------------------------------------------
