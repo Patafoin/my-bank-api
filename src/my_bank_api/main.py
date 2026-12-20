@@ -20,6 +20,7 @@ from .routers import (
     health,
     imports,
     moves,
+    periods,
     profiles,
     references,
     schedules,
@@ -81,6 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     protected = [Depends(require_token)]
     for router in (
         profiles.router,
+        periods.router,
         accounts.router,
         transactions.router,
         transactions.transfers,

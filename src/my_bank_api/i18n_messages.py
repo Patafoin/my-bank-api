@@ -2,6 +2,9 @@
 
 MESSAGES: dict[str, dict[str, str]] = {
     "en": {
+        "Date de début": "Start date",
+        "Le mois {month} commencerait le même jour que le suivant, ou après : les débuts de mois doivent se suivre": "Month {month} would start on the same day as the next one, or after it: month starts must be in order",
+        "Le mois {month} doit commencer pendant ce mois ou le mois précédent": "Month {month} must start during that month or the previous one",
         "Budget": "Budget",
         "Cellule en double : rubrique {category}, {month}": "Duplicate cell: category {category}, {month}",
         "Classe": "Class",
@@ -127,6 +130,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "{n} opération(s) de cet import ont été rapprochées ou liées à un virement depuis : les dé-rapprocher ou les supprimer d'abord": "{n} transaction(s) of this import have been reconciled or linked to a transfer since: un-reconcile or delete them first",
     },
     "de": {
+        "Date de début": "Startdatum",
+        "Le mois {month} commencerait le même jour que le suivant, ou après : les débuts de mois doivent se suivre": "Der Monat {month} würde am selben Tag wie der folgende oder danach beginnen: Monatsanfänge müssen aufeinander folgen",
+        "Le mois {month} doit commencer pendant ce mois ou le mois précédent": "Der Monat {month} muss in diesem oder im vorherigen Monat beginnen",
         "Budget": "Budget",
         "Cellule en double : rubrique {category}, {month}": "Doppelte Zelle: Kategorie {category}, {month}",
         "Classe": "Klasse",

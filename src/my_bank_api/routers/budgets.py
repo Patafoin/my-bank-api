@@ -6,12 +6,14 @@ pour une rubrique de dépense). Sens d'une rubrique sur un compte : recette = en
 """
 
 import datetime as dt
+from bisect import bisect_right
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import periods as per
 from .. import profiles as prof
 from .. import trees
 from ..db import get_session
@@ -236,27 +238,29 @@ def report(budget_id: int, session: Session = Depends(get_session)):
     months = _months(budget)
     index = {_label(m): i for i, m in enumerate(months)}
     n = len(months)
-    end = add_months(budget.start_month, budget.months)
+    periods = per.load(session, account.profile_id)
+    end = periods.start(add_months(budget.start_month, budget.months))
 
     own_planned: dict[int, list[int]] = defaultdict(lambda: [0] * n)
     for line in budget.lines:
         own_planned[line.category_id][index[_label(line.month)]] += line.amount
 
     # Réalisé signé, rubrique par rubrique (sans les sous-rubriques), puis cumulé par sous-arbre.
-    month_of = func.strftime("%Y-%m", Transaction.date)
+    # Par jour, puis rangé dans la période du mois (décision 031) : un mois peut ne pas commencer le 1er.
     stmt = (
-        select(Split.category_id, month_of, func.sum(Split.amount))
+        select(Split.category_id, Transaction.date, func.sum(Split.amount))
         .join(Transaction, Split.transaction_id == Transaction.id)
         .where(
             Transaction.account_id == budget.account_id,
-            Transaction.date >= budget.start_month,
+            Transaction.date >= periods.start(budget.start_month),
             Transaction.date < end,
         )
-        .group_by(Split.category_id, month_of)
+        .group_by(Split.category_id, Transaction.date)
     )
     own_actual: dict[int | None, list[int]] = defaultdict(lambda: [0] * n)
-    for category_id, month, total in session.execute(stmt):
-        own_actual[category_id][index[month]] += total
+    starts = [periods.start(m) for m in months]
+    for category_id, day, total in session.execute(stmt):
+        own_actual[category_id][bisect_right(starts, day) - 1] += total
 
     nodes = trees.load(session, Category, account.profile_id)
     ordered = trees.ordered(nodes)
@@ -323,6 +327,7 @@ def report(budget_id: int, session: Session = Depends(get_session)):
     return {
         "budget": _out(budget),
         "months": list(index),
+        "periods": [periods.out(m) for m in months],
         "rows": rows,
         "totals": {
             k: {

@@ -711,6 +711,42 @@ def _first_of_month(value):
 Month = Annotated[dt.date, BeforeValidator(_first_of_month), AfterValidator(lambda d: d.replace(day=1))]
 
 
+# --- Périodes (décision 031) ----------------------------------------------------------------------
+
+
+class PeriodOut(BaseModel):
+    month: str = Field(examples=["2027-01"])
+    start: dt.date
+    end: dt.date = Field(description="Dernier jour compris")
+    custom: bool = Field(description="Début propre à ce mois, et non donné par la règle du profil")
+
+
+class PeriodStartOut(BaseModel):
+    month: str = Field(examples=["2027-01"])
+    start: dt.date
+
+
+class PeriodsOut(BaseModel):
+    profile_id: int
+    start_day: int = Field(description="Jour de début des mois (1 = mois du calendrier) ; au-delà du dernier jour du mois : ce dernier jour")
+    previous_month: bool = Field(description="Le mois commence dans le mois précédent (janvier du 25/12 au 24/01) ; sans effet si `start_day` = 1")
+    starts: list[PeriodStartOut] = Field(description="Mois qui ont leur propre date de début")
+    previous: PeriodOut
+    current: PeriodOut
+    next: PeriodOut
+
+
+class PeriodSettingsUpdate(Strict):
+    profile_id: int | None = None
+    start_day: int | None = Field(default=None, ge=1, le=31)
+    previous_month: bool | None = None
+
+
+class PeriodStartSet(Strict):
+    profile_id: int | None = None
+    start: dt.date | None = Field(description="Premier jour du mois ; null = retour à la règle du profil")
+
+
 class BudgetCreate(Strict):
     account_id: int
     name: Name
@@ -799,6 +835,7 @@ class BudgetTotals(BaseModel):
 class BudgetReport(BaseModel):
     budget: BudgetOut
     months: list[str]
+    periods: list[PeriodOut] = Field(description="Dates de chaque mois du budget, dans l'ordre de `months`")
     rows: list[BudgetReportRow]
     totals: dict[str, BudgetTotals] = Field(
         description="Par type de rubrique (income, expense, savings), dans le sens naturel ; "

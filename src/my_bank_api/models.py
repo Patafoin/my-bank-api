@@ -96,6 +96,19 @@ class Profile(Timestamps, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
     position: Mapped[int] = mapped_column(default=0)
+    # Périodes (décision 031) : jour où commence un mois, dans le mois d'avant (janvier du 25/12 au 24/01) ou le mois même.
+    period_start_day: Mapped[int] = mapped_column(default=1, server_default="1")
+    period_previous_month: Mapped[bool] = mapped_column(default=True, server_default="1")
+
+
+class PeriodStart(Base):
+    """Date de début propre à un mois (paie avancée ou retardée), à la place de la règle du profil."""
+
+    __tablename__ = "period_starts"
+
+    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), primary_key=True)
+    month: Mapped[dt.date] = mapped_column(Date, primary_key=True)  # 1er du mois
+    start: Mapped[dt.date] = mapped_column(Date)
 
 
 def _profile_column() -> Mapped[int]:
